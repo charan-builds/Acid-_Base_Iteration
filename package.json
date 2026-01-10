@@ -11,9 +11,14 @@
     "deploy": "npm run build && echo 'Ready to deploy dist/ folder'"
   },
   "dependencies": {
+    "chart.js": "^4.5.1",
+    "html2canvas": "^1.4.1",
+    "jspdf": "^4.0.0",
     "lucide-react": "^0.294.0",
     "react": "^18.2.0",
+    "react-chartjs-2": "^5.3.1",
     "react-dom": "^18.2.0",
+    "react-router-dom": "^7.12.0",
     "recharts": "^2.10.3"
   },
   "devDependencies": {

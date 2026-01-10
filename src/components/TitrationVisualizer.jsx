@@ -1,4 +1,5 @@
-
+import jsPDF from 'jspdf';
+import html2canvas from 'html2canvas';
 import React, { useState, useEffect, useRef, useMemo } from 'react';
 import { LineChart, Line, XAxis, YAxis, CartesianGrid, Tooltip, ReferenceLine, ResponsiveContainer } from 'recharts';
 import { Beaker, Play, Pause, RotateCcw, BookOpen, Sparkles, FlaskConical, Droplet } from 'lucide-react';
@@ -12,7 +13,7 @@ import { VisualController } from '../classes/VisualController.js';
 import { AITutor } from '../classes/AITutor.js';
 import './TitrationVisualizer.css';
 
-export default function TitrationVisualizer() {
+export default function TitrationVisualizer({ labType,comparision,mode}) {
   const [acidConc, setAcidConc] = useState(0.1);
   const [baseConc, setBaseConc] = useState(0.1);
   const [acidVolume, setAcidVolume] = useState(50);
@@ -32,6 +33,7 @@ export default function TitrationVisualizer() {
   const [isNearEquivalence, setIsNearEquivalence] = useState(false);
   
   const [show1to1Mode, setShow1to1Mode] = useState(false);
+  const [jumpInfo, setJumpInfo] = useState(null);
   const [warnings, setWarnings] = useState([]);
   const [validationError, setValidationError] = useState(null);
   const [showWarningDetails, setShowWarningDetails] = useState(false);
@@ -47,10 +49,12 @@ export default function TitrationVisualizer() {
   
   const [rippleActive, setRippleActive] = useState(false);
   const [colorTransitionActive, setColorTransitionActive] = useState(false);
+  const [phChangeRate, setPhChangeRate] = useState('slow');
   const [previousPH, setPreviousPH] = useState(1.0);
   const [targetColor, setTargetColor] = useState('#E8F4F8');
   const [currentColor, setCurrentColor] = useState('#E8F4F8');
-  
+  const [compareMode, setCompareMode] = useState('none');
+// 'none' | 'compare' | 'merge'
   const simulationRef = useRef(null);
   const visualsRef = useRef(null);
   const aiTutorRef = useRef(new AITutor());
@@ -78,6 +82,14 @@ export default function TitrationVisualizer() {
     regenerateCurve();
     checkWarnings();
   }, [acidConc, baseConc, acidVolume, acidConfig, baseConfig, indicatorConfig]);
+  useEffect(() => {
+  if (labType === 'beginner') {
+    setBeginnerMode(true);
+  }
+  if (mode === 'manual') {
+    setBeginnerMode(false);
+  }
+}, [labType, mode]);
 
   const checkWarnings = () => {
     const warningList = warningEngineRef.current.getAllWarnings({
@@ -89,6 +101,12 @@ export default function TitrationVisualizer() {
     });
     setWarnings(warningList);
   };
+  const getPHZone = () => {
+  if (isNearEquivalence) return 'Equivalence Point';
+  if (currentPH < 6) return 'Acidic / Buffer Region';
+  if (currentPH > 8) return 'Basic Region';
+  return 'Neutral Zone';
+};
 
   const updateDisplay = () => {
     if (!simulationRef.current) return;
@@ -110,7 +128,12 @@ export default function TitrationVisualizer() {
     if (volume !== volumeAdded) {
       triggerRipple(nearEq);
     }
-    
+    const deltaPH = Math.abs(currentPH - previousPH);
+    if (deltaPH > 0.8) {
+     setPhChangeRate('rapid');
+    } else {
+     setPhChangeRate('slow');
+    }
     const newTargetColor = visualsRef.current?.getFlaskColor(pH) || '#E8F4F8';
     if (newTargetColor !== targetColor) {
       startColorTransition(newTargetColor, pH, previousPH);
@@ -121,6 +144,14 @@ export default function TitrationVisualizer() {
     setStage(stage);
     setVolumeAdded(volume);
     setIsNearEquivalence(nearEq);
+    if (nearEq && isRunning) {
+  pauseTitration();
+  setFinalStateExplanation(
+    `🎯 Equivalence Point Reached!
+At this point, acid and base are equal.
+Beyond this, the solution turns ${pH > 7 ? 'basic' : 'acidic'}.`
+  );
+}
   };
 
   const regenerateCurve = () => {
@@ -318,6 +349,17 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
     a.click();
     URL.revokeObjectURL(url);
   };
+  const exportPDFReport = async () => {
+  const report = document.getElementById('lab-report');
+  if (!report) return;
+
+  const canvas = await html2canvas(report);
+  const imgData = canvas.toDataURL('image/png');
+
+  const pdf = new jsPDF('p', 'mm', 'a4');
+  pdf.addImage(imgData, 'PNG', 10, 10, 190, 0);
+  pdf.save(`Titration_Report_${Date.now()}.pdf`);
+};
 
   const saveCurrentExperiment = () => {
     if (savedExperiments.length >= 2) {
@@ -340,6 +382,7 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
 
   const clearComparisons = () => {
     setSavedExperiments([]);
+    setCompareMode('none');
   };
 
   const generateQuiz = () => {
@@ -448,14 +491,26 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
 
   return (
     <div className="min-h-screen bg-gradient-to-br from-blue-50 to-purple-50 p-4">
-      <div className="max-w-7xl mx-auto">
+      <div className="max-w-7xl mx-auto" id="lab-report">
         {/* Header */}
         <div className="text-center mb-6">
           <h1 className="text-4xl font-bold text-gray-800 mb-2 flex items-center justify-center gap-2">
             <FlaskConical className="w-10 h-10 text-blue-600" />
             Virtual Chemistry Lab v4.0
             <span className="text-sm bg-green-500 text-white px-2 py-1 rounded">Explain • Compare • Export</span>
+            <span className={`text-sm px-3 py-1 rounded-full font-semibold ${
+              acidConfig.strength === 'strong' && baseConfig.strength === 'strong' ? 'bg-green-500 text-white' :
+              acidConfig.strength === 'weak' || baseConfig.strength === 'weak' ? 'bg-yellow-500 text-white' :
+              'bg-red-500 text-white'
+            }`}>
+              {acidConfig.strength === 'strong' && baseConfig.strength === 'strong' ? 'Beginner' :
+               acidConfig.strength === 'weak' || baseConfig.strength === 'weak' ? 'Intermediate' :
+               'Advanced'}
+            </span>
           </h1>
+          <div className="mt-2 p-2 bg-yellow-50 border border-yellow-200 rounded text-sm text-yellow-800 text-center">
+            🛡️ Virtual Lab Safety: Always wear protective eyewear and gloves when handling acids and bases in real labs.
+          </div>
           <p className="text-gray-600">Interactive Titration Platform with Reaction Equations & Data Export</p>
         </div>
 
@@ -470,11 +525,11 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
             >
               📝 {showReactionPanel ? 'Hide' : 'Show'} Reactions
             </button>
-            <button onClick={exportCSV} className="px-4 py-2 bg-green-500 hover:bg-green-600 text-white rounded-lg font-semibold transition">
-              📊 Export CSV
-            </button>
-            <button onClick={exportJSON} className="px-4 py-2 bg-purple-500 hover:bg-purple-600 text-white rounded-lg font-semibold transition">
-              💾 Export JSON
+            <button
+               onClick={exportPDFReport}
+               className="px-4 py-2 bg-indigo-600 hover:bg-indigo-700 text-white rounded-lg font-semibold transition"
+            >
+            📄 Generate Lab Report
             </button>
             <button
               onClick={saveCurrentExperiment}
@@ -488,6 +543,21 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                 🗑️ Clear
               </button>
             )}
+            <button
+               onClick={() => setCompareMode('compare')}
+               disabled={savedExperiments.length < 2}
+               className="px-4 py-2 bg-blue-600 hover:bg-blue-700 text-white rounded-lg font-semibold disabled:opacity-50"
+            >
+              🔀 Compare
+            </button>
+
+            <button
+              onClick={() => setCompareMode('merge')}
+              disabled={savedExperiments.length < 2}
+              className="px-4 py-2 bg-purple-600 hover:bg-purple-700 text-white rounded-lg font-semibold disabled:opacity-50"
+            >
+               🔗 Merge
+            </button>
             <button
               onClick={() => { setQuizMode(!quizMode); if (!quizMode) generateQuiz(); }}
               className={`px-4 py-2 rounded-lg font-semibold transition ${quizMode ? 'bg-yellow-500 text-white' : 'bg-gray-200'}`}
@@ -618,10 +688,10 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
           </div>
         </div>
 
-        {/* Main Content Grid */}
-        <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
-          {/* Left Panel */}
-          <div className="space-y-4">
+        {/* Main Content */}
+        <div className = "space-y-8">
+         {/* ROW 1: Chemistry Setup */}
+          <div className="grid grid-cols-1 gap-6">
             {/* Chemistry Selection */}
             <div className="bg-white rounded-lg shadow-lg p-6">
               <h3 className="text-lg font-bold mb-4 text-gray-800">Chemistry Setup</h3>
@@ -673,6 +743,43 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                 </div>
               </div>
             </div>
+          </div>  
+          
+          {/* Indicator Suitability Check */}
+          <div className={`p-4 rounded-lg border-2 ${
+            Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) < 2
+              ? 'bg-green-50 border-green-400 text-green-800'
+              : 'bg-yellow-50 border-yellow-400 text-yellow-800'
+          }`}
+          title={Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) < 2
+            ? 'This indicator will show a clear color change at the equivalence point'
+            : 'This indicator may not provide accurate results - consider choosing a different one'
+          }>
+            <div className="flex items-center gap-2">
+              <span className="text-lg">
+                {Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) < 2 ? '✅' : '⚠️'}
+              </span>
+              <div>
+                <div className="font-semibold">
+                  {Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) < 2
+                    ? 'Suitable Indicator'
+                    : 'Indicator May Not Be Ideal'}
+                </div>
+                <div className="text-sm">
+                  Equivalence pH: {acidConfig.equivalencePH.toFixed(1)} | 
+                  Indicator range: {indicatorConfig.transitionRange[0]}-{indicatorConfig.transitionRange[1]}
+                </div>
+                {Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) >= 2 && (
+                  <div className="text-sm mt-1 text-yellow-700">
+                    ⚠️ Color change may not be visible at equivalence point
+                  </div>
+                )}
+              </div>
+            </div>
+          </div>
+
+          {/* ROW 2: Concentrations + Pour Controls */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
 
             {/* Concentrations */}
             <div className="bg-white rounded-lg shadow-lg p-6">
@@ -696,9 +803,9 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                 </div>
               </div>
             </div>
-
-            {/* Pour Controls */}
-            <div className="bg-white rounded-lg shadow-lg p-6">
+            <div>
+              {/* Pour Controls */}
+              <div className="bg-white rounded-lg shadow-lg p-6">
               <h3 className="text-lg font-bold mb-4 text-gray-800">Pour Controls</h3>
               <div className="mb-4 p-3 bg-gray-100 rounded text-center">
                 <div className="text-sm text-gray-600">Status</div>
@@ -739,33 +846,9 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                   <RotateCcw className="w-5 h-5" /> Reset
                 </button>
               </div>
-            </div>
-
-            {/* Learning Modes */}
-            <div className="bg-white rounded-lg shadow-lg p-6">
-              <h3 className="text-lg font-bold mb-4 text-gray-800">Learning Modes</h3>
-              <div className="space-y-3">
-                <button
-                  onClick={() => setBeginnerMode(!beginnerMode)}
-                  className={`w-full py-3 px-4 rounded-lg font-semibold flex items-center justify-center gap-2 transition ${
-                    beginnerMode ? 'bg-purple-500 hover:bg-purple-600 text-white' : 'bg-gray-300 hover:bg-gray-400 text-gray-700'
-                  }`}
-                >
-                  <BookOpen className="w-5 h-5" /> AI Tutor: {beginnerMode ? 'ON' : 'OFF'}
-                </button>
-                <button
-                  onClick={() => setShow1to1Mode(!show1to1Mode)}
-                  className={`w-full py-3 px-4 rounded-lg font-semibold flex items-center justify-center gap-2 transition ${
-                    show1to1Mode ? 'bg-indigo-500 hover:bg-indigo-600 text-white' : 'bg-gray-300 hover:bg-gray-400 text-gray-700'
-                  }`}
-                >
-                  <Sparkles className="w-5 h-5" /> 1:1 Mode: {show1to1Mode ? 'ON' : 'OFF'}
-                </button>
               </div>
-            </div>
-
-            {/* Status */}
-            <div className="bg-white rounded-lg shadow-lg p-6">
+                {/* Status */}
+              <div className="bg-white rounded-lg shadow-lg p-6">
               <h3 className="text-lg font-bold mb-4 text-gray-800">Current Status</h3>
               <div className="space-y-3">
                 <div className="flex justify-between items-center">
@@ -779,9 +862,20 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                     stage === 'Neutral' ? 'bg-green-100 text-green-700' : 'bg-blue-100 text-blue-700'
                   }`}>{stage}</span>
                 </div>
+                <div className="mt-2 p-2 bg-gray-50 rounded text-sm text-gray-700">
+                  {stage === 'Acidic' ? 'Excess H⁺ ions dominate - solution is acidic' :
+                   stage === 'Neutral' ? 'Acid and base are neutralizing each other' :
+                   'Excess OH⁻ ions dominate - solution is basic'}
+                </div>
                 <div className="flex justify-between items-center">
                   <span className="text-gray-600">Volume:</span>
                   <span className="font-semibold">{volumeAdded.toFixed(1)} mL</span>
+                </div>
+                <div className="flex justify-between items-center">
+                  <span className="text-gray-600">To Equivalence:</span>
+                  <span className="font-semibold text-blue-600">
+                    ≈ {Math.max(0, ((acidConc * acidVolume) / baseConc - volumeAdded).toFixed(1))} mL (est.)
+                  </span>
                 </div>
                 {isNearEquivalence && (
                   <div className="mt-3 p-2 bg-yellow-100 border-2 border-yellow-400 rounded animate-pulse">
@@ -789,36 +883,11 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                   </div>
                 )}
               </div>
-            </div>
-
-            {/* 1:1 Visualization */}
-            {show1to1Mode && ionCounts && (
-              <div className="bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg shadow-lg p-6 border-2 border-indigo-300">
-                <h3 className="text-lg font-bold mb-3 text-indigo-800">1:1 Neutralization</h3>
-                <div className="space-y-2 mb-3">
-                  <div className="flex justify-between"><span className="text-sm">H⁺ ions:</span><span className="font-mono font-bold text-red-600">{ionCounts.H_initial}</span></div>
-                  <div className="flex justify-between"><span className="text-sm">OH⁻ ions:</span><span className="font-mono font-bold text-blue-600">{ionCounts.OH_added}</span></div>
-                  <div className="border-t-2 border-indigo-200 my-2"></div>
-                  <div className="flex justify-between"><span className="text-sm">Pairs (H₂O):</span><span className="font-mono font-bold text-green-600">{ionCounts.pairs}</span></div>
-                  <div className="flex justify-between"><span className="text-sm">Excess H⁺:</span><span className="font-mono font-bold text-red-600">{ionCounts.H_excess}</span></div>
-                  <div className="flex justify-between"><span className="text-sm">Excess OH⁻:</span><span className="font-mono font-bold text-blue-600">{ionCounts.OH_excess}</span></div>
-                </div>
-                <div className="p-3 bg-white rounded border border-indigo-200 text-sm">
-                  <div className="whitespace-pre-line text-gray-700">{ionExplanation}</div>
-                </div>
               </div>
-            )}
-
-            {finalStateExplanation && (
-              <div className="bg-green-50 rounded-lg shadow-lg p-6 border-2 border-green-300">
-                <h3 className="text-lg font-bold mb-2 text-green-800">✅ Complete</h3>
-                <p className="text-gray-700 whitespace-pre-line">{finalStateExplanation}</p>
-              </div>
-            )}
-          </div>
-
-          {/* Center Panel */}
-          <div className="space-y-4">
+            </div> 
+          </div> 
+          {/* ROW 3: Visualization */}
+          <div className="grid grid-cols-1 lg:grid-cols-3 gap-6">
             {/* pH Scale */}
             <div className="bg-white rounded-lg shadow-lg p-6">
               <h3 className="text-lg font-bold mb-4 text-gray-800">pH Scale</h3>
@@ -834,9 +903,35 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                 <span>7 (Neutral)</span>
                 <span>14 (Basic)</span>
               </div>
+            
+            <div className="mt-4 p-3 rounded-lg border text-center
+  ${phChangeRate === 'rapid'
+    ? 'bg-red-100 border-red-400 text-red-800 animate-pulse'
+    : 'bg-green-100 border-green-400 text-green-800'}
+">
+  {phChangeRate === 'rapid'
+    ? '⚠️ Rapid pH change — Equivalence Region'
+    : 'ℹ️ pH changing gradually'}
+</div>
+<div className="mt-2 text-sm text-gray-700 text-center">
+  📌 Current Zone: <b>{getPHZone()}</b>
+</div>
+            {/* pH Zone Indicator */}
+<div
+  className={`mt-4 text-center text-sm font-semibold rounded-lg p-2 ${
+    isNearEquivalence
+      ? 'bg-yellow-100 text-yellow-800 border border-yellow-400'
+      : currentPH < 6
+      ? 'bg-red-100 text-red-700 border border-red-300'
+      : currentPH > 8
+      ? 'bg-blue-100 text-blue-700 border border-blue-300'
+      : 'bg-green-100 text-green-700 border border-green-300'
+  }`}
+>
+  📌 Current Zone: {getPHZone()}
+</div>
             </div>
-
-            {/* Flask Visualization */}
+              {/* Flask Visualization */}
             <div className="bg-white rounded-lg shadow-lg p-6">
               <h3 className="text-lg font-bold mb-4 text-gray-800">Apparatus</h3>
               <div className="flex justify-center items-start gap-8">
@@ -870,25 +965,8 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                 </div>
               </div>
             </div>
-
-            {/* AI Tutor */}
-            {beginnerMode && (
-              <div className="bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg shadow-lg p-6 border-2 border-purple-200">
-                <h3 className="text-lg font-bold mb-2 text-purple-800 flex items-center gap-2">
-                  <Sparkles className="w-5 h-5" /> AI Tutor
-                </h3>
-                <p className="text-gray-700 leading-relaxed">{aiExplanation}</p>
-              </div>
-            )}
-
-            {/* Chemistry Insight */}
-            <div className="bg-blue-50 rounded-lg shadow-lg p-4 border-2 border-blue-200">
-              <p className="text-sm text-gray-700">{chemistryInsight}</p>
-            </div>
-          </div>
-
-          {/* Right Panel - Graph */}
-          <div className="bg-white rounded-lg shadow-lg p-6">
+            {/* Right Panel - Graph */}
+             <div className="bg-white rounded-lg shadow-lg p-6">
             <h3 className="text-lg font-bold mb-4 text-gray-800">
               Titration Curve
               {savedExperiments.length > 0 && <span className="text-sm ml-2 text-gray-600">({savedExperiments.length + 1} exp.)</span>}
@@ -929,6 +1007,18 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
               </LineChart>
             </ResponsiveContainer>
 
+            {/* Graph Insight Labels */}
+            <div className="mt-4 flex gap-4">
+              <div className="flex-1 p-3 bg-blue-50 border border-blue-200 rounded text-sm">
+                <div className="font-semibold text-blue-800">Flat Region</div>
+                <div className="text-blue-700">Buffer region - pH resists change</div>
+              </div>
+              <div className="flex-1 p-3 bg-red-50 border border-red-200 rounded text-sm">
+                <div className="font-semibold text-red-800">Steep Region</div>
+                <div className="text-red-700">Equivalence point - rapid pH change</div>
+              </div>
+            </div>
+
             {savedExperiments.length > 0 && (
               <div className="mt-4 p-3 bg-gray-50 rounded border border-gray-200">
                 <div className="font-semibold text-sm mb-2">Comparison:</div>
@@ -956,45 +1046,240 @@ ${isNearEquivalence ? '🎯 You stopped very close to the equivalence point!' : 
                 </p>
               </div>
             )}
+
+            {isNearEquivalence && (
+              <div className="mt-4 p-4 bg-yellow-100 border-2 border-yellow-400 rounded-lg animate-pulse">
+                <h4 className="font-bold text-yellow-800 mb-2">🎯 Equivalence Point Assistant</h4>
+                <p className="text-sm text-yellow-700">
+                  You're near the equivalence point (pH ≈ {acidConfig.equivalencePH.toFixed(1)})! 
+                  pH changes rapidly here because all the acid has been neutralized, and any extra base causes a sharp increase in pH.
+                </p>
+              </div>
+            )}
+            </div>
+            {/* Center Panel */}
+            <div className="space-y-4">
+            {compareMode !== 'none' && savedExperiments.length === 2 && (
+            <div className="bg-white rounded-lg shadow-lg p-4">
+              <h3 className="text-lg font-bold text-gray-800 mb-2">
+                {compareMode === 'compare'
+                   ? '🔀 Side-by-Side Comparison'
+                   : '🔗 Merged Titration Curves'}
+              </h3>
+              <ResponsiveContainer width="100%" height={300}>
+                <LineChart>
+                  <CartesianGrid strokeDasharray="3 3" />
+                  <XAxis
+                    dataKey="volume"
+                    label={{ value: 'Volume (mL)', position: 'insideBottom', offset: -5 }}
+                  />
+                  <YAxis
+                    domain={[0, 14]}
+                    label={{ value: 'pH', angle: -90, position: 'insideLeft' }}
+                  />
+                  <Tooltip />
+                  {savedExperiments.map(exp => (
+                  <Line
+                    key={exp.id}
+                    data={exp.data}
+                    dataKey="pH"
+                    stroke={exp.color}
+                    strokeWidth={2}
+            strokeDasharray={
+              compareMode === 'merge' && exp.pattern === 'dashed'
+                ? '6 4'
+                : '0'
+            }
+            dot={false}
+          />
+        ))}
+      </LineChart>
+    </ResponsiveContainer>
+
+    {/* Comparison Explanation */}
+    <div className="mt-4 p-3 bg-gray-50 rounded border">
+      <h4 className="font-semibold text-gray-800 mb-2">Key Differences:</h4>
+      <ul className="text-sm text-gray-700 space-y-1">
+        <li><strong>Before equivalence:</strong> pH changes gradually due to buffer action</li>
+        <li><strong>At equivalence:</strong> Sharp pH jump when all acid is neutralized</li>
+        <li><strong>After equivalence:</strong> pH rises slowly with excess base</li>
+      </ul>
+    </div>
+  </div>
+)}
+            
+
+          
+
+
+            
+            </div>
+          </div> 
+          {/* ROW 4: Explanation */}
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-6">
+            <div className = "space-y-4">
+              {/* AI Tutor */}
+              {beginnerMode && (
+              <div className="bg-gradient-to-r from-purple-50 to-pink-50 rounded-lg shadow-lg p-6 border-2 border-purple-200">
+                <h3 className="text-lg font-bold mb-2 text-purple-800 flex items-center gap-2">
+                  <Sparkles className="w-5 h-5" /> AI Tutor
+                </h3>
+                <p className="text-gray-700 leading-relaxed">{aiExplanation}</p>
+              </div>
+              )}
+              {/* Chemistry Insight */}
+            <div className="bg-blue-50 rounded-lg shadow-lg p-4 border-2 border-blue-200">
+              <p className="text-sm text-gray-700">{chemistryInsight}</p>
+            </div>
+              {/* Learning Modes */}
+            <div className="bg-white rounded-lg shadow-lg p-6">
+              <h3 className="text-lg font-bold mb-4 text-gray-800">Learning Modes</h3>
+              <div className="space-y-3">
+                <button
+                  onClick={() => setBeginnerMode(!beginnerMode)}
+                  className={`w-full py-3 px-4 rounded-lg font-semibold flex items-center justify-center gap-2 transition ${
+                    beginnerMode ? 'bg-purple-500 hover:bg-purple-600 text-white' : 'bg-gray-300 hover:bg-gray-400 text-gray-700'
+                  }`}
+                >
+                  <BookOpen className="w-5 h-5" /> AI Tutor: {beginnerMode ? 'ON' : 'OFF'}
+                </button>
+                <button
+                  onClick={() => setShow1to1Mode(!show1to1Mode)}
+                  className={`w-full py-3 px-4 rounded-lg font-semibold flex items-center justify-center gap-2 transition ${
+                    show1to1Mode ? 'bg-indigo-500 hover:bg-indigo-600 text-white' : 'bg-gray-300 hover:bg-gray-400 text-gray-700'
+                  }`}
+                >
+                  <Sparkles className="w-5 h-5" /> 1:1 Mode: {show1to1Mode ? 'ON' : 'OFF'}
+                </button>
+              </div>
+            </div>
+            </div> 
+            <div className = "space-y-4">
+              {/* 1:1 Visualization */}
+              {show1to1Mode && ionCounts && (
+              <div className="bg-gradient-to-r from-indigo-50 to-purple-50 rounded-lg shadow-lg p-6 border-2 border-indigo-300">
+                <h3 className="text-lg font-bold mb-3 text-indigo-800">1:1 Neutralization</h3>
+                <div className="space-y-2 mb-3">
+                  <div className="flex justify-between"><span className="text-sm">H⁺ ions:</span><span className="font-mono font-bold text-red-600">{ionCounts.H_initial}</span></div>
+                  <div className="flex justify-between"><span className="text-sm">OH⁻ ions:</span><span className="font-mono font-bold text-blue-600">{ionCounts.OH_added}</span></div>
+                  <div className="border-t-2 border-indigo-200 my-2"></div>
+                  <div className="flex justify-between"><span className="text-sm">Pairs (H₂O):</span><span className="font-mono font-bold text-green-600">{ionCounts.pairs}</span></div>
+                  <div className="flex justify-between"><span className="text-sm">Excess H⁺:</span><span className="font-mono font-bold text-red-600">{ionCounts.H_excess}</span></div>
+                  <div className="flex justify-between"><span className="text-sm">Excess OH⁻:</span><span className="font-mono font-bold text-blue-600">{ionCounts.OH_excess}</span></div>
+                </div>
+                <div className="p-3 bg-white rounded border border-indigo-200 text-sm">
+                  <div className="whitespace-pre-line text-gray-700">{ionExplanation}</div>
+                </div>
+              </div>
+              )}
+              {finalStateExplanation && (
+              <div className="bg-green-50 rounded-lg shadow-lg p-6 border-2 border-green-300">
+                <h3 className="text-lg font-bold mb-2 text-green-800">✅ Complete</h3>
+                <p className="text-gray-700 whitespace-pre-line">{finalStateExplanation}</p>
+              </div>
+              )}
+            </div>
+          </div>  
+        </div>
+
+        {/* Run Summary Card */}
+        <div className="mt-6 bg-white rounded-lg shadow-lg p-6">
+          <h3 className="text-lg font-bold mb-4 text-gray-800">📊 Run Summary</h3>
+          <div className="grid grid-cols-1 md:grid-cols-2 gap-4">
+            <div>
+              <h4 className="font-semibold text-gray-700 mb-2">Acid</h4>
+              <p>{acidConfig.name} ({acidConc.toFixed(2)} M)</p>
+            </div>
+            <div>
+              <h4 className="font-semibold text-gray-700 mb-2">Base</h4>
+              <p>{baseConfig.name} ({baseConc.toFixed(2)} M)</p>
+            </div>
+            <div>
+              <h4 className="font-semibold text-gray-700 mb-2">Final pH</h4>
+              <p>{currentPH.toFixed(2)}</p>
+            </div>
+            <div>
+              <h4 className="font-semibold text-gray-700 mb-2">Volume Added</h4>
+              <p>{volumeAdded.toFixed(1)} mL</p>
+            </div>
+            <div className="md:col-span-2">
+              <h4 className="font-semibold text-gray-700 mb-2">Indicator</h4>
+              <p>{indicatorConfig.name} - {Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) < 2 ? "OK" : "Warning"}</p>
+            </div>
+            <div className="md:col-span-2">
+              <h4 className="font-semibold text-gray-700 mb-2">Confidence Score</h4>
+              <div className="flex items-center gap-2">
+                <div className="text-2xl font-bold text-blue-600">
+                  {Math.round((isNearEquivalence ? 50 : 0) + (Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) < 2 ? 50 : 0))}%
+                </div>
+                <div className="text-sm text-gray-600">
+                  ({isNearEquivalence ? 'Near eq. + ' : ''}{Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) < 2 ? 'Good indicator' : 'Poor indicator'})
+                </div>
+              </div>
+            </div>
           </div>
         </div>
 
         {/* Footer */}
-        {beginnerMode && (
-          <div className="mt-6 bg-white rounded-lg shadow-lg p-6">
-            <h3 className="text-lg font-bold mb-3 text-gray-800">🧪 Understanding Your Experiment</h3>
-            <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
-              <div className="p-3 bg-red-50 rounded">
-                <strong className="text-red-700">Acid:</strong>
-                <p className="text-gray-600 mt-1">
-                  <strong>{acidConfig.name}</strong> is a {acidConfig.strength} acid. 
-                  {acidConfig.strength === "strong" 
-                    ? " It completely dissociates in water, releasing all H⁺ ions." 
-                    : " It partially dissociates, creating a buffer region."}
-                </p>
-              </div>
-              <div className="p-3 bg-blue-50 rounded">
-                <strong className="text-blue-700">Base:</strong>
-                <p className="text-gray-600 mt-1">
-                  <strong>{baseConfig.name}</strong> is a {baseConfig.strength} base.
-                  {baseConfig.strength === "strong" 
-                    ? " It completely dissociates to OH⁻ ions." 
-                    : " It accepts protons gradually."}
-                </p>
-              </div>
-              <div className="p-3 bg-purple-50 rounded">
-                <strong className="text-purple-700">Indicator:</strong>
-                <p className="text-gray-600 mt-1">
-                  <strong>{indicatorConfig.name}</strong> changes color between pH {indicatorConfig.transitionRange[0]}–{indicatorConfig.transitionRange[1]}.
-                  {Math.abs(acidConfig.equivalencePH - indicatorConfig.transitionRange[0]) < 2
-                    ? " Perfect match!" 
-                    : " May not be ideal."}
-                </p>
-              </div>
-            </div>
-          </div>
-        )}
+         {beginnerMode && (
+  <>
+    <div className="mt-6 bg-white rounded-lg shadow-lg p-6">
+      <h3 className="text-lg font-bold mb-3 text-gray-800">
+        🧪 Understanding Your Experiment
+      </h3>
+
+      <div className="grid grid-cols-1 md:grid-cols-3 gap-4 text-sm">
+        <div className="p-3 bg-red-50 rounded">
+          <strong className="text-red-700">Acid:</strong>
+          <p className="text-gray-600 mt-1">
+            <strong>{acidConfig.name}</strong> is a {acidConfig.strength} acid.
+            {acidConfig.strength === "strong"
+              ? " It completely dissociates in water, releasing all H⁺ ions."
+              : " It partially dissociates, creating a buffer region."}
+          </p>
+        </div>
+
+        <div className="p-3 bg-blue-50 rounded">
+          <strong className="text-blue-700">Base:</strong>
+          <p className="text-gray-600 mt-1">
+            <strong>{baseConfig.name}</strong> is a {baseConfig.strength} base.
+            {baseConfig.strength === "strong"
+              ? " It completely dissociates to OH⁻ ions."
+              : " It accepts protons gradually."}
+          </p>
+        </div>
+
+        <div className="p-3 bg-purple-50 rounded">
+          <strong className="text-purple-700">Indicator:</strong>
+          <p className="text-gray-600 mt-1">
+            <strong>{indicatorConfig.name}</strong> changes color between pH{" "}
+            {indicatorConfig.transitionRange[0]}–{indicatorConfig.transitionRange[1]}.
+            {Math.abs(
+              acidConfig.equivalencePH - indicatorConfig.transitionRange[0]
+            ) < 2
+              ? " Perfect match!"
+              : " May not be ideal."}
+          </p>
+        </div>
       </div>
     </div>
+
+    {/* Learning Outcome Panel */}
+    <div className="mt-6 bg-blue-50 rounded-lg p-6 border-2 border-blue-200">
+      <h3 className="text-lg font-bold mb-3 text-blue-800">
+        🎓 Learning Outcomes
+      </h3>
+      <ul className="list-disc list-inside space-y-1 text-sm text-blue-700">
+        <li>Understanding equivalence point and neutralization</li>
+        <li>Importance of indicator selection for accurate results</li>
+        <li>Interpreting titration curve shapes and regions</li>
+        <li>Relationship between pH change and solution composition</li>
+      </ul>
+    </div>
+  </>
+)}
+      </div>
+    </div>
+    
   );
 }

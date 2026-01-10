@@ -64,6 +64,9 @@ src/
   │   └── chemistryConfigs.js        # Acid/base/indicator data
   ├── App.jsx
   └── main.jsx
+  pages
+  ├── LabSetup.jsx
+  └── Experiment.jsx
 ```
 
 ## Chemistry Notes

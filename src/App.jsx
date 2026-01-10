@@ -1,7 +1,14 @@
-import TitrationVisualizer from './components/TitrationVisualizer';
+import { BrowserRouter, Routes, Route } from 'react-router-dom';
+import LabSetup from './pages/LabSetup';
+import Experiment from './pages/Experiment';
 
-function App() {
-  return <TitrationVisualizer />;
+export default function App() {
+  return (
+    <BrowserRouter>
+      <Routes>
+        <Route path="/" element={<LabSetup />} />
+        <Route path="/experiment" element={<Experiment />} />
+      </Routes>
+    </BrowserRouter>
+  );
 }
-
-export default App;
