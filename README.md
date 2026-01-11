@@ -40,10 +40,7 @@ npm run build
 ## Deploy
 
 The `dist/` folder contains the optimized production build ready for deployment to:
-- Vercel
-- Netlify
-- GitHub Pages
-- Any static hosting service
+https://acid-base-titeration.netlify.app/
 
 ## Project Structure
 
